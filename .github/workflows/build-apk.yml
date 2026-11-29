@@ -29,7 +29,7 @@ jobs:
       - name: Upload APK files
         uses: actions/upload-artifact@v4
         with:
-          name: QuietSnap-APK-filer
+          name: QuietSnap-2.0-alpha1-APK-filer
           path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 14
