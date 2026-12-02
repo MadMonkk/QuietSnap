@@ -9,8 +9,8 @@ android {
         applicationId 'dk.quietsnap.valg'
         minSdk 23
         targetSdk 28
-        versionCode 4
-        versionName '2.0-alpha2'
+        versionCode 5
+        versionName '2.0-alpha3'
         buildConfigField 'boolean', 'CAMERA_SELECTABLE', 'true'
         resValue 'string', 'app_name', 'QuietSnap'
     }

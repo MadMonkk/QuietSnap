@@ -31,9 +31,12 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         t1 = prefs.getInt("t1", 8 * 60); t2 = prefs.getInt("t2", 20 * 60);
         buildUi();
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_PERMS);
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(needsLegacyStoragePermission()
+                    ? new String[]{Manifest.permission.CAMERA, Manifest.permission.WRITE_EXTERNAL_STORAGE}
+                    : new String[]{Manifest.permission.CAMERA}, REQ_PERMS);
+        } else if (needsLegacyStoragePermission() && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_PERMS);
         }
     }
 
@@ -56,6 +59,8 @@ public class MainActivity extends Activity {
         time2Text = new TextView(this); time2Text.setTextSize(18); root.addView(time2Text);
         Button choose2 = new Button(this); choose2.setText("Vælg tidspunkt 2"); choose2.setOnClickListener(v -> pickTime(2)); root.addView(choose2);
         Button save = new Button(this); save.setText("Gem og aktivér"); save.setOnClickListener(v -> saveSettings()); root.addView(save);
+        Button manual = new Button(this); manual.setText("Tag testbillede nu");
+        manual.setOnClickListener(v -> takeManualPhoto()); root.addView(manual);
         TextView note = new TextView(this); note.setText("Billeder gemmes i DCIM/QuietSnap. Hold appen undtaget fra batterioptimering for bedst mulig drift."); note.setTextSize(14); note.setPadding(0, 24, 0, 0); root.addView(note);
         setContentView(root); refreshTimes();
     }
@@ -66,7 +71,7 @@ public class MainActivity extends Activity {
         new TimePickerDialog(this, (view, h, m) -> { if (which == 1) t1 = h * 60 + m; else t2 = h * 60 + m; refreshTimes(); }, val / 60, val % 60, true).show();
     }
     private void saveSettings() {
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED || (needsLegacyStoragePermission() && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)) {
             Toast.makeText(this, "Giv kamera- og lageradgang først.", Toast.LENGTH_LONG).show(); return;
         }
         SharedPreferences.Editor editor = prefs.edit().putInt("t1", t1).putInt("t2", t2).putBoolean("second", secondEnabled.isChecked());
@@ -74,5 +79,19 @@ public class MainActivity extends Activity {
         editor.apply();
         AlarmScheduler.schedule(this); Toast.makeText(this, "Planen er gemt og aktiveret.", Toast.LENGTH_LONG).show();
     }
+    private boolean needsLegacyStoragePermission() {
+        return android.os.Build.VERSION.SDK_INT <= 28;
+    }
+
+    private void takeManualPhoto() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+            (needsLegacyStoragePermission() && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)) {
+            Toast.makeText(this, "Giv kamera- og lageradgang først.", Toast.LENGTH_LONG).show(); return;
+        }
+        Intent service = new Intent(this, CaptureService.class).putExtra("manual_test", true);
+        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service); else startService(service);
+        Toast.makeText(this, "QuietSnap starter testoptagelsen.", Toast.LENGTH_LONG).show();
+    }
+
     @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { super.onRequestPermissionsResult(r,p,g); if (r == REQ_PERMS && (g.length == 0 || g[0] != PackageManager.PERMISSION_GRANTED)) Toast.makeText(this, "Kameratilladelse er nødvendig.", Toast.LENGTH_LONG).show(); }
 }

@@ -37,6 +37,8 @@ public class CaptureService extends Service {
     private volatile boolean finished = false;
     private int attempt = 0;
     private int previewFrameCount = 0;
+    private boolean captureStarted = false;
+    private boolean manualTest = false;
     private long lastPreviewLuma = -1;
     private Runnable timeoutTask;
 
@@ -58,6 +60,7 @@ public class CaptureService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null) manualTest = intent.getBooleanExtra("manual_test", false);
         handler.post(() -> { if (!finished && attempt == 0) openAndCapture(); });
         return START_NOT_STICKY;
     }
@@ -66,6 +69,7 @@ public class CaptureService extends Service {
         if (finished) return;
         attempt++;
         previewFrameCount = 0;
+        captureStarted = false;
         lastPreviewLuma = -1;
         Log.i(TAG, "Capture attempt " + attempt + "/" + MAX_ATTEMPTS);
         try {
@@ -104,37 +108,51 @@ public class CaptureService extends Service {
             camera.setPreviewCallback((data, cam) -> {
                 if (data == null || data.length < 16) return;
                 previewFrameCount++;
-                long sum = 0; int samples = Math.min(256, data.length);
-                int step = Math.max(1, data.length / samples); int count = 0;
+                long sum = 0; int yLength = Math.max(1, data.length * 2 / 3);
+                int samples = Math.min(256, yLength);
+                int step = Math.max(1, yLength / samples); int count = 0;
                 for (int i = 0; i < data.length && count < samples; i += step) { sum += data[i] & 0xff; count++; }
                 lastPreviewLuma = count == 0 ? -1 : sum / count;
             });
             camera.startPreview();
             timeoutTask = () -> retryOrFinish("Timed out waiting for camera callback");
             handler.postDelayed(timeoutTask, 25000L);
-            handler.postDelayed(() -> {
-                if (finished || camera == null) return;
-                Log.i(TAG, "Preview frames=" + previewFrameCount + " sampledLuma=" + lastPreviewLuma);
-                try {
-                    camera.setPreviewCallback(null);
-                    camera.takePicture(null, null, (data, cam) -> {
-                        handler.post(() -> {
-                            if (finished) return;
-                            try {
-                                if (isInvalidOrNearlyBlack(data)) {
-                                    Log.e(TAG, "JPEG rejected: empty, corrupt or nearly black; bytes=" + (data == null ? 0 : data.length));
-                                    retryOrFinish("JPEG was invalid or nearly black");
-                                } else {
-                                    saveJpeg(data);
-                                    Log.i(TAG, "Capture succeeded on attempt " + attempt);
-                                    finishCapture();
-                                }
-                            } catch (Exception e) { Log.e(TAG, "JPEG processing failed", e); retryOrFinish(e.toString()); }
-                        });
-                    });
-                } catch (Exception e) { Log.e(TAG, "takePicture failed", e); retryOrFinish(e.toString()); }
-            }, 3000L);
+            waitForPreviewAndFocus(0);
         } catch (Exception e) { Log.e(TAG, "Camera open/setup failed", e); retryOrFinish(e.toString()); }
+    }
+
+    private void waitForPreviewAndFocus(int waitedMs) {
+        if (finished || camera == null || captureStarted) return;
+        if (previewFrameCount >= 8) {
+            Log.i(TAG, "Preview ready: frames=" + previewFrameCount + " sampledLuma=" + lastPreviewLuma);
+            try { camera.autoFocus((success, cam) -> handler.post(() -> { if (!finished && camera != null && !captureStarted) takeStillPicture(); })); }
+            catch (Exception e) { Log.w(TAG, "Autofocus unavailable; using warmed preview", e); takeStillPicture(); }
+            return;
+        }
+        if (waitedMs >= 12000) { retryOrFinish("Camera did not deliver enough preview frames; count=" + previewFrameCount); return; }
+        handler.postDelayed(() -> waitForPreviewAndFocus(waitedMs + 250), 250);
+    }
+
+    private void takeStillPicture() {
+        if (finished || camera == null || captureStarted) return;
+        captureStarted = true;
+        if (timeoutTask != null) handler.removeCallbacks(timeoutTask);
+        try {
+            camera.setPreviewCallback(null);
+            camera.takePicture(null, null, (data, cam) -> handler.post(() -> {
+                if (finished) return;
+                try {
+                    if (isInvalidOrNearlyBlack(data)) {
+                        Log.e(TAG, "JPEG rejected: empty, corrupt or nearly black; bytes=" + (data == null ? 0 : data.length));
+                        retryOrFinish("JPEG was invalid or nearly black");
+                    } else {
+                        saveJpeg(data);
+                        Log.i(TAG, "Capture succeeded on attempt " + attempt + (manualTest ? " (manual test)" : ""));
+                        finishCapture();
+                    }
+                } catch (Exception e) { Log.e(TAG, "JPEG processing failed", e); retryOrFinish(e.toString()); }
+            }));
+        } catch (Exception e) { Log.e(TAG, "takePicture failed", e); retryOrFinish(e.toString()); }
     }
 
     private boolean contains(List<String> values, String value) { return values != null && values.contains(value); }
